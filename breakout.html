@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>打砖块游戏 - Breakout</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+        }
+        
+        .game-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 20px;
+        }
+        
+        h1 {
+            color: #00d4ff;
+            text-shadow: 0 0 10px #00d4ff, 0 0 20px #00d4ff;
+            font-size: 2.5rem;
+            letter-spacing: 3px;
+        }
+        
+        canvas {
+            border: 3px solid #00d4ff;
+            border-radius: 10px;
+            box-shadow: 0 0 30px rgba(0, 212, 255, 0.5), 
+                        inset 0 0 50px rgba(0, 0, 0, 0.5);
+        }
+        
+        .controls {
+            display: flex;
+            gap: 15px;
+            align-items: center;
+        }
+        
+        button {
+            padding: 12px 30px;
+            font-size: 1.1rem;
+            font-weight: bold;
+            color: #fff;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            border: none;
+            border-radius: 25px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 15px rgba(102, 126, 234, 0.4);
+        }
+        
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(102, 126, 234, 0.6);
+        }
+        
+        button:active {
+            transform: translateY(0);
+        }
+        
+        .instructions {
+            color: #aaa;
+            font-size: 0.9rem;
+            text-align: center;
+            margin-top: 10px;
+        }
+        
+        .instructions span {
+            color: #00d4ff;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <div class="game-container">
+        <h1>BREAKOUT</h1>
+        <canvas id="gameCanvas" width="800" height="500"></canvas>
+        <div class="controls">
+            <button id="newGameBtn">新游戏</button>
+        </div>
+        <div class="instructions">
+            <span>鼠标</span> 移动挡板 | <span>空格</span> 发射球 | <span>R</span> 重置游戏
+        </div>
+    </div>
+
+    <script>
+        // ==================== DOM元素获取 ====================
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const newGameBtn = document.getElementById('newGameBtn');
+
+        // ==================== 游戏状态枚举 ====================
+        // 定义游戏的四种状态：发球等待、游戏中、游戏结束、胜利
+        const GAME_STATE = {
+            SERVE: 'SERVE',           // 发球等待状态：球附着在挡板上
+            PLAY: 'PLAY',             // 游戏进行状态：球自由移动
+            GAMEOVER: 'GAMEOVER',     // 游戏结束状态：生命值为0
+            WIN: 'WIN'                // 胜利状态：所有砖块被清除
+        };
+
+        // ==================== 砖块配置常量 ====================
+        const BRICK_ROWS = 5;          // 砖块行数
+        const BRICK_COLS = 8;          // 砖块列数
+        const BRICK_WIDTH = 90;        // 砖块宽度
+        const BRICK_HEIGHT = 25;       // 砖块高度
+        const BRICK_PADDING = 8;       // 砖块间距
+        const BRICK_OFFSET_TOP = 60;   // 砖块距离顶部的偏移
+        const BRICK_OFFSET_LEFT = 25;  // 砖块距离左侧的偏移
+
+        // ==================== 挡板配置常量 ====================
+        const PADDLE_WIDTH = 120;      // 挡板宽度
+        const PADDLE_HEIGHT = 15;      // 挡板高度
+        const PADDLE_RADIUS = 8;       // 挡板圆角半径
+
+        // ==================== 球配置常量 ====================
+        const BALL_RADIUS = 10;              // 球的半径
+        const INITIAL_BALL_SPEED = 5;        // 初始球速
+        const MAX_BALL_SPEED = 12;           // 最大球速限制
+        const SPEED_INCREMENT = 1.01;        // 每次击中砖块速度增加比例(1%)
+
+        // ==================== 游戏参数常量 ====================
+        const INITIAL_LIVES = 3;             // 初始生命数
+        const SCORE_DURABILITY_1 = 10;       // 耐久度1的砖块得分
+        const SCORE_DURABILITY_2 = 25;       // 耐久度2的砖块得分
+        const SCORE_DURABILITY_3 = 50;       // 耐久度3的砖块得分
+
+        // ==================== 游戏状态变量 ====================
+        let gameState = GAME_STATE.SERVE;    // 当前游戏状态
+        let score = 0;                        // 当前分数
+        let lives = INITIAL_LIVES;            // 剩余生命
+        let bricks = [];                      // 砖块数组
+
+        // 球对象：包含位置、速度、半径等属性
+        let ball = {
+            x: 0,                             // 球的X坐标
+            y: 0,                             // 球的Y坐标
+            dx: 0,                            // 球的X方向速度
+            dy: 0,                            // 球的Y方向速度
+            speed: INITIAL_BALL_SPEED,        // 球的当前速度
+            radius: BALL_RADIUS               // 球的半径
+        };
+
+        // 挡板对象：包含位置和尺寸属性
+        let paddle = {
+            x: 0,                             // 挡板的X坐标
+            y: 0,                             // 挡板的Y坐标
+            width: PADDLE_WIDTH,              // 挡板宽度
+            height: PADDLE_HEIGHT             // 挡板高度
+        };
+
+        // ==================== 游戏初始化函数 ====================
+        // 重置游戏到初始状态，恢复所有参数
+        function initGame() {
+            score = 0;
+            lives = INITIAL_LIVES;
+            gameState = GAME_STATE.SERVE;
+            ball.speed = INITIAL_BALL_SPEED;
+            
+            // 将挡板置于画布底部中央
+            paddle.x = (canvas.width - PADDLE_WIDTH) / 2;
+            paddle.y = canvas.height - 40;
+            
+            resetBall();
+            initBricks();
+        }
+
+        // ==================== 重置球位置函数 ====================
+        // 将球重置到挡板上方中央位置
+        function resetBall() {
+            ball.x = paddle.x + paddle.width / 2;
+            ball.y = paddle.y - ball.radius - 2;
+            ball.dx = (Math.random() - 0.5) * 4;  // 随机水平速度
+            ball.dy = -ball.speed;                 // 向上的速度
+        }
+
+        // ==================== 初始化砖块函数 ====================
+        // 创建砖块数组，设置不同行的耐久度
+        function initBricks() {
+            bricks = [];
+            for (let row = 0; row < BRICK_ROWS; row++) {
+                for (let col = 0; col < BRICK_COLS; col++) {
+                    // 根据行号设置耐久度：前两行耐久3，第三行耐久2，后两行耐久1
+                    let durability;
+                    if (row === 0) {
+                        durability = 3;
+                    } else if (row === 1) {
+                        durability = 3;
+                    } else if (row === 2) {
+                        durability = 2;
+                    } else {
+                        durability = 1;
+                    }
+                    
+                    bricks.push({
+                        x: col * (BRICK_WIDTH + BRICK_PADDING) + BRICK_OFFSET_LEFT,
+                        y: row * (BRICK_HEIGHT + BRICK_PADDING) + BRICK_OFFSET_TOP,
+                        width: BRICK_WIDTH,
+                        height: BRICK_HEIGHT,
+                        durability: durability,        // 当前耐久度
+                        maxDurability: durability,     // 最大耐久度（用于颜色计算）
+                        visible: true                  // 是否可见
+                    });
+                }
+            }
+        }
+
+        // ==================== 获取砖块颜色函数 ====================
+        // 根据耐久度和最大耐久度返回对应的颜色配置
+        function getBrickColor(durability, maxDurability) {
+            const ratio = durability / maxDurability;
+            // 耐久度3：红色系
+            if (maxDurability === 3) {
+                if (ratio === 1) return { main: '#ff4757', glow: '#ff6b81' };
+                if (ratio >= 0.66) return { main: '#ff6b81', glow: '#ff8a9b' };
+                return { main: '#ff8a9b', glow: '#ffa8b4' };
+            } 
+            // 耐久度2：橙色系
+            else if (maxDurability === 2) {
+                if (ratio === 1) return { main: '#ffa502', glow: '#ffbe4d' };
+                return { main: '#ffbe4d', glow: '#ffd280' };
+            } 
+            // 耐久度1：绿色系
+            else {
+                return { main: '#2ed573', glow: '#7bed9f' };
+            }
+        }
+
+        // ==================== 绘制圆角矩形函数 ====================
+        // 绘制带发光效果的圆角矩形
+        function drawRoundRect(x, y, width, height, radius, fill, glow) {
+            ctx.save();
+            ctx.shadowColor = glow;
+            ctx.shadowBlur = 15;
+            ctx.fillStyle = fill;
+            ctx.beginPath();
+            ctx.roundRect(x, y, width, height, radius);
+            ctx.fill();
+            ctx.restore();
+        }
+
+        // ==================== 绘制所有砖块函数 ====================
+        // 遍历砖块数组，绘制每个可见的砖块
+        function drawBricks() {
+            bricks.forEach(brick => {
+                if (!brick.visible) return;
+                
+                const colors = getBrickColor(brick.durability, brick.maxDurability);
+                
+                // 创建渐变效果
+                const gradient = ctx.createLinearGradient(
+                    brick.x, brick.y,
+                    brick.x, brick.y + brick.height
+                );
+                gradient.addColorStop(0, colors.main);
+                gradient.addColorStop(1, shadeColor(colors.main, -20));
+                
+                drawRoundRect(brick.x, brick.y, brick.width, brick.height, 5, gradient, colors.glow);
+                
+                // 添加高光效果
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+                ctx.beginPath();
+                ctx.roundRect(brick.x + 3, brick.y + 3, brick.width - 6, brick.height / 3, 3);
+                ctx.fill();
+            });
+        }
+
+        // ==================== 颜色调整函数 ====================
+        // 调整颜色亮度，percent为正变亮，为负变暗
+        function shadeColor(color, percent) {
+            const num = parseInt(color.replace('#', ''), 16);
+            const amt = Math.round(2.55 * percent);
+            const R = (num >> 16) + amt;
+            const G = (num >> 8 & 0x00FF) + amt;
+            const B = (num & 0x0000FF) + amt;
+            return '#' + (0x1000000 +
+                (R < 255 ? R < 1 ? 0 : R : 255) * 0x10000 +
+                (G < 255 ? G < 1 ? 0 : G : 255) * 0x100 +
+                (B < 255 ? B < 1 ? 0 : B : 255)
+            ).toString(16).slice(1);
+        }
+
+        // ==================== 绘制挡板函数 ====================
+        // 绘制带渐变和发光效果的挡板
+        function drawPaddle() {
+            const gradient = ctx.createLinearGradient(
+                paddle.x, paddle.y,
+                paddle.x, paddle.y + paddle.height
+            );
+            gradient.addColorStop(0, '#00d4ff');
+            gradient.addColorStop(1, '#0099cc');
+            
+            drawRoundRect(paddle.x, paddle.y, paddle.width, paddle.height, PADDLE_RADIUS, gradient, '#00d4ff');
+            
+            // 添加高光效果
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+            ctx.beginPath();
+            ctx.roundRect(paddle.x + 5, paddle.y + 2, paddle.width - 10, paddle.height / 3, 3);
+            ctx.fill();
+        }
+
+        // ==================== 绘制球函数 ====================
+        // 绘制带径向渐变和发光效果的球
+        function drawBall() {
+            ctx.save();
+            
+            ctx.shadowColor = '#fff';
+            ctx.shadowBlur = 20;
+            
+            // 径向渐变：从白色到青色
+            const gradient = ctx.createRadialGradient(
+                ball.x - ball.radius / 3, ball.y - ball.radius / 3, 0,
+                ball.x, ball.y, ball.radius
+            );
+            gradient.addColorStop(0, '#ffffff');
+            gradient.addColorStop(0.5, '#00d4ff');
+            gradient.addColorStop(1, '#0099cc');
+            
+            ctx.fillStyle = gradient;
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.restore();
+        }
+
+        // ==================== 绘制UI界面函数 ====================
+        // 绘制分数、生命值和当前状态显示
+        function drawUI() {
+            ctx.save();
+            
+            // 绘制分数面板
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+            ctx.beginPath();
+            ctx.roundRect(10, 10, 200, 35, 8);
+            ctx.fill();
+            
+            ctx.font = 'bold 18px "Segoe UI", sans-serif';
+            ctx.fillStyle = '#fff';
+            ctx.textAlign = 'left';
+            ctx.fillText(`分数: ${score}`, 25, 33);
+            
+            // 绘制生命值面板
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+            ctx.beginPath();
+            ctx.roundRect(canvas.width - 150, 10, 140, 35, 8);
+            ctx.fill();
+            
+            ctx.fillStyle = '#fff';
+            ctx.textAlign = 'left';
+            ctx.fillText(`生命: ${'❤'.repeat(lives)}`, canvas.width - 135, 33);
+            
+            // 绘制状态面板
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+            ctx.beginPath();
+            ctx.roundRect(canvas.width / 2 - 60, 10, 120, 35, 8);
+            ctx.fill();
+            
+            ctx.textAlign = 'center';
+            // 不同状态使用不同颜色
+            const stateColors = {
+                [GAME_STATE.SERVE]: '#00d4ff',
+                [GAME_STATE.PLAY]: '#2ed573',
+                [GAME_STATE.GAMEOVER]: '#ff4757',
+                [GAME_STATE.WIN]: '#ffd700'
+            };
+            ctx.fillStyle = stateColors[gameState];
+            ctx.fillText(gameState, canvas.width / 2, 33);
+            
+            ctx.restore();
+        }
+
+        // ==================== 绘制状态提示消息函数 ====================
+        // 根据当前游戏状态显示对应的提示信息
+        function drawStateMessage() {
+            if (gameState === GAME_STATE.SERVE) {
+                drawMessage('按 空格键 发射球', '#00d4ff');
+            } else if (gameState === GAME_STATE.GAMEOVER) {
+                drawMessage('游戏结束! 按 R 或点击"新游戏"重新开始', '#ff4757');
+            } else if (gameState === GAME_STATE.WIN) {
+                drawMessage('恭喜胜利! 按 R 或点击"新游戏"重新开始', '#ffd700');
+            }
+        }
+
+        // ==================== 绘制消息框函数 ====================
+        // 在屏幕中央绘制带背景的消息框
+        function drawMessage(text, color) {
+            ctx.save();
+            
+            // 绘制半透明背景
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+            ctx.beginPath();
+            ctx.roundRect(canvas.width / 2 - 200, canvas.height / 2 - 30, 400, 60, 10);
+            ctx.fill();
+            
+            // 绘制发光文字
+            ctx.font = 'bold 20px "Segoe UI", sans-serif';
+            ctx.fillStyle = color;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.shadowColor = color;
+            ctx.shadowBlur = 10;
+            ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+            
+            ctx.restore();
+        }
+
+        // ==================== 更新球位置函数 ====================
+        // 处理球的移动和边界碰撞
+        function updateBall() {
+            if (gameState !== GAME_STATE.PLAY) return;
+            
+            // 更新球的位置
+            ball.x += ball.dx;
+            ball.y += ball.dy;
+            
+            // 左边界碰撞检测
+            if (ball.x - ball.radius <= 0) {
+                ball.x = ball.radius;
+                ball.dx = Math.abs(ball.dx);
+            }
+            // 右边界碰撞检测
+            if (ball.x + ball.radius >= canvas.width) {
+                ball.x = canvas.width - ball.radius;
+                ball.dx = -Math.abs(ball.dx);
+            }
+            // 上边界碰撞检测
+            if (ball.y - ball.radius <= 0) {
+                ball.y = ball.radius;
+                ball.dy = Math.abs(ball.dy);
+            }
+            
+            // 底部边界：球落出画布
+            if (ball.y + ball.radius >= canvas.height) {
+                lives--;
+                if (lives <= 0) {
+                    gameState = GAME_STATE.GAMEOVER;
+                } else {
+                    gameState = GAME_STATE.SERVE;
+                    resetBall();
+                }
+            }
+        }
+
+        // ==================== 更新球跟随挡板函数 ====================
+        // 在SERVE状态下，球跟随挡板移动
+        function updatePaddleBall() {
+            if (gameState === GAME_STATE.SERVE) {
+                ball.x = paddle.x + paddle.width / 2;
+                ball.y = paddle.y - ball.radius - 2;
+            }
+        }
+
+        // ==================== 检测球与挡板碰撞函数 ====================
+        // 处理球与挡板的碰撞，根据击中位置改变反弹角度
+        function checkPaddleCollision() {
+            if (gameState !== GAME_STATE.PLAY) return;
+            
+            // 检测球是否与挡板重叠
+            if (ball.y + ball.radius >= paddle.y &&
+                ball.y - ball.radius <= paddle.y + paddle.height &&
+                ball.x >= paddle.x &&
+                ball.x <= paddle.x + paddle.width) {
+                
+                // 计算击中点相对于挡板中心的偏移量(-1到1)
+                const hitPoint = (ball.x - (paddle.x + paddle.width / 2)) / (paddle.width / 2);
+                // 根据偏移量计算反弹角度(最大60度)
+                const angle = hitPoint * (Math.PI / 3);
+                
+                // 保持速度大小，改变方向
+                const speed = Math.sqrt(ball.dx * ball.dx + ball.dy * ball.dy);
+                ball.dx = speed * Math.sin(angle);
+                ball.dy = -Math.abs(speed * Math.cos(angle));
+                
+                // 防止球卡进挡板
+                ball.y = paddle.y - ball.radius - 1;
+            }
+        }
+
+        // ==================== 检测球与砖块碰撞函数 ====================
+        // 处理球与砖块的碰撞，基于重叠区域判断碰撞方向
+        function checkBrickCollision() {
+            if (gameState !== GAME_STATE.PLAY) return;
+            
+            for (let i = bricks.length - 1; i >= 0; i--) {
+                const brick = bricks[i];
+                if (!brick.visible) continue;
+                
+                // 检测球是否与砖块重叠
+                if (ball.x + ball.radius > brick.x &&
+                    ball.x - ball.radius < brick.x + brick.width &&
+                    ball.y + ball.radius > brick.y &&
+                    ball.y - ball.radius < brick.y + brick.height) {
+                    
+                    // 计算各方向的重叠量
+                    const overlapLeft = ball.x + ball.radius - brick.x;
+                    const overlapRight = brick.x + brick.width - (ball.x - ball.radius);
+                    const overlapTop = ball.y + ball.radius - brick.y;
+                    const overlapBottom = brick.y + brick.height - (ball.y - ball.radius);
+                    
+                    // 找出最小重叠方向，决定反弹方向
+                    const minOverlapX = Math.min(overlapLeft, overlapRight);
+                    const minOverlapY = Math.min(overlapTop, overlapBottom);
+                    
+                    if (minOverlapX < minOverlapY) {
+                        ball.dx = -ball.dx;  // 水平方向反弹
+                    } else {
+                        ball.dy = -ball.dy;  // 垂直方向反弹
+                    }
+                    
+                    // 减少砖块耐久度
+                    brick.durability--;
+                    
+                    // 砖块被击破
+                    if (brick.durability <= 0) {
+                        brick.visible = false;
+                        
+                        // 根据最大耐久度计算得分
+                        if (brick.maxDurability === 3) {
+                            score += SCORE_DURABILITY_3;
+                        } else if (brick.maxDurability === 2) {
+                            score += SCORE_DURABILITY_2;
+                        } else {
+                            score += SCORE_DURABILITY_1;
+                        }
+                        
+                        // 增加球速(不超过最大速度)
+                        const currentSpeed = Math.sqrt(ball.dx * ball.dx + ball.dy * ball.dy);
+                        if (currentSpeed < MAX_BALL_SPEED) {
+                            ball.dx *= SPEED_INCREMENT;
+                            ball.dy *= SPEED_INCREMENT;
+                        }
+                    }
+                    
+                    // 检查是否所有砖块都被清除
+                    if (bricks.every(b => !b.visible)) {
+                        gameState = GAME_STATE.WIN;
+                    }
+                    
+                    break;  // 每帧只处理一次碰撞
+                }
+            }
+        }
+
+        // ==================== 游戏更新函数 ====================
+        // 每帧调用的更新逻辑
+        function update() {
+            updateBall();
+            updatePaddleBall();
+            checkPaddleCollision();
+            checkBrickCollision();
+        }
+
+        // ==================== 游戏绘制函数 ====================
+        // 绘制所有游戏元素
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // 绘制渐变背景
+            const bgGradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+            bgGradient.addColorStop(0, '#1a1a2e');
+            bgGradient.addColorStop(0.5, '#16213e');
+            bgGradient.addColorStop(1, '#0f3460');
+            ctx.fillStyle = bgGradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // 按顺序绘制各元素
+            drawBricks();
+            drawPaddle();
+            drawBall();
+            drawUI();
+            drawStateMessage();
+        }
+
+        // ==================== 游戏主循环函数 ====================
+        // 使用requestAnimationFrame实现持续的游戏循环
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // ==================== 鼠标移动事件监听 ====================
+        // 控制挡板水平位置，限制在画布范围内
+        canvas.addEventListener('mousemove', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            
+            paddle.x = mouseX - paddle.width / 2;
+            
+            // 边界限制
+            if (paddle.x < 0) {
+                paddle.x = 0;
+            }
+            if (paddle.x + paddle.width > canvas.width) {
+                paddle.x = canvas.width - paddle.width;
+            }
+        });
+
+        // ==================== 键盘事件监听 ====================
+        document.addEventListener('keydown', (e) => {
+            // 空格键：发射球（仅在SERVE状态）
+            if (e.code === 'Space' && gameState === GAME_STATE.SERVE) {
+                e.preventDefault();
+                gameState = GAME_STATE.PLAY;
+                
+                // 随机发射角度(±30度)
+                const angle = (Math.random() - 0.5) * (Math.PI / 3);
+                ball.dx = ball.speed * Math.sin(angle);
+                ball.dy = -ball.speed * Math.cos(angle);
+            }
+            
+            // R键：重置游戏
+            if (e.code === 'KeyR') {
+                initGame();
+            }
+        });
+
+        // ==================== 新游戏按钮事件监听 ====================
+        newGameBtn.addEventListener('click', () => {
+            initGame();
+        });
+
+        // ==================== 游戏启动 ====================
+        // 页面加载完成后自动初始化并启动游戏
+        initGame();
+        gameLoop();
+    </script>
+</body>
+</html>
